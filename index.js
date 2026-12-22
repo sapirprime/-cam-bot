@@ -35,7 +35,7 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
 
   // Il est dans le salon SANS cam et y'a pas déjà un timer -> on lance le timer
   if (!timers.has(member.id)) {
-    console.log(member.user.tag + ' sans cam, timer 10s lancé');
+    console.log(member.user.tag + ' sans cam, timer 15s lancé');
     const timer = setTimeout(async () => {
       timers.delete(member.id);
       const fresh = await newState.guild.members.fetch(member.id).catch(() => null);
@@ -44,13 +44,19 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
         console.log(member.user.tag + ' a rallumé sa cam, on kick pas');
         return;
       }
+
+      // ON SAUVEGARDE LE NOM AVANT DE KICK
+      const channelName = fresh.voice.channel.name;
+      const guildName = newState.guild.name;
+
       console.log('KICK ' + member.user.tag);
+      await member.send(`Sur **${guildName}**, le salon **${channelName}** demande la caméra obligatoire.`).catch(()=>{});
       await fresh.voice.disconnect('Caméra obligatoire').catch(e => console.log('ERREUR KICK :', e.message));
-      await member.send(`Sur **${newState.guild.name}**, le salon **${fresh.voice.channel.name}** demande la caméra obligatoire.`).catch(()=>{});
     }, DELAI_MS);
     timers.set(member.id, timer);
   }
 });
 
 client.once('ready', () => console.log(`Bot connecté : ${client.user.tag}`));
+
 client.login(TOKEN);
