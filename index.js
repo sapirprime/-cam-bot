@@ -1,7 +1,7 @@
 const { Client, GatewayIntentBits } = require('discord.js');
 const TOKEN = process.env.TOKEN;
 const SALON_CAM_ID = process.env.SALON_ID;
-const DELAI_MS = 10000;
+const DELAI_MS = 15000;
 
 const timers = new Map();
 
