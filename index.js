@@ -1,12 +1,18 @@
 const { Client, GatewayIntentBits } = require('discord.js');
 const express = require('express');
 
-// --- Serveur pour Render (pour le ping 24h/24) ---
+// --- Serveur pour Render 24h/24 ---
 const app = express();
 app.get('/', (req, res) => res.send('Bot actif 24h/24'));
-app.listen(process.env.PORT || 3000, () => {
-  console.log('Serveur web actif');
-});
+app.get('/ping', (req, res) => res.send('pong'));
+app.listen(process.env.PORT || 3000, () => console.log('Serveur web actif'));
+
+const URL_RENDER = process.env.RENDER_EXTERNAL_URL;
+if (URL_RENDER) {
+  setInterval(async () => {
+    try { await fetch(`${URL_RENDER}/ping`); console.log('Auto-ping OK'); } catch {}
+  }, 10 * 60 * 1000);
+}
 
 // --- Bot Discord ---
 const client = new Client({
@@ -17,14 +23,14 @@ const client = new Client({
   ]
 });
 
-// Réglages
-const DELAI_AVANT_DM = 30000;      // 30 secondes avant le message
-const DELAI_AVANT_KICK = 60000;    // 60 secondes avant de déconnecter
+// Ton vocal cam uniquement
+const SALON_CAM_ID = "1575941835463991436";
+
+const DELAI_AVANT_DM = 10000;   // 10 secondes
+const DELAI_AVANT_KICK = 15000; // 15 secondes
 const timers = new Map();
 
-client.once('ready', () => {
-  console.log(`Connecté en tant que ${client.user.tag}`);
-});
+client.once('ready', () => console.log(`Connecté en tant que ${client.user.tag}`));
 
 client.on('voiceStateUpdate', async (oldState, newState) => {
   const member = newState.member;
@@ -32,69 +38,45 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
 
   const key = `${newState.guild.id}-${member.id}`;
 
-  // Il a quitté le vocal -> on annule tout
-  if (!newState.channel) {
+  const annuler = () => {
     if (timers.has(key)) {
       clearTimeout(timers.get(key).dm);
       clearTimeout(timers.get(key).kick);
       timers.delete(key);
     }
+  };
+
+  // Il a quitté, ou il est pas dans le salon cam, ou il a allumé sa cam
+  if (!newState.channel || newState.channel.id !== SALON_CAM_ID || newState.selfVideo) {
+    annuler();
     return;
   }
 
-  // Il a allumé sa caméra -> on annule tout
-  if (newState.selfVideo) {
-    if (timers.has(key)) {
-      clearTimeout(timers.get(key).dm);
-      clearTimeout(timers.get(key).kick);
-      timers.delete(key);
+  // Il est DANS ton salon cam, sans caméra
+  if (timers.has(key)) return;
+
+  const dmTimer = setTimeout(async () => {
+    const fresh = await newState.guild.members.fetch(member.id).catch(() => null);
+    if (!fresh?.voice?.channel) return;
+    if (fresh.voice.channel.id !== SALON_CAM_ID) return;
+    if (fresh.voice.selfVideo) return;
+
+    await fresh.send(
+      `⚠️ Sur **${newState.guild.name}**, le salon **${fresh.voice.channel.name}** demande la caméra obligatoire.\n` +
+      `Allume ta caméra vite, tu vas être déconnecté dans 5 secondes.`
+    ).catch(() => {});
+  }, DELAI_AVANT_DM);
+
+  const kickTimer = setTimeout(async () => {
+    const fresh = await newState.guild.members.fetch(member.id).catch(() => null);
+    if (fresh?.voice?.channel?.id === SALON_CAM_ID && !fresh.voice.selfVideo) {
+      await fresh.voice.disconnect('Caméra obligatoire non allumée').catch(() => {});
+      console.log(`${fresh.user.tag} déconnecté : pas de caméra`);
     }
-    return;
-  }
+    timers.delete(key);
+  }, DELAI_AVANT_KICK);
 
-  // Il vient de rejoindre OU il a éteint sa caméra, et pas encore de timer
-  const vientDeRejoindre = !oldState.channel && newState.channel;
-  const vientDEteindreCam = oldState.selfVideo && !newState.selfVideo;
-
-  if ((vientDeRejoindre || vientDEteindreCam) && !timers.has(key)) {
-    
-    const dmTimer = setTimeout(async () => {
-      try {
-        const fresh = await newState.guild.members.fetch(member.id).catch(() => null);
-        if (!fresh?.voice?.channel) return;
-        if (fresh.voice.selfVideo) return;
-
-        const channelName = fresh.voice.channel.name;
-        const guildName = newState.guild.name;
-
-        await fresh.send(
-          `⚠️ Sur **${guildName}**, le salon **${channelName}** demande la caméra obligatoire.\n` +
-          `Allume ta caméra, sinon tu vas être déconnecté du vocal.`
-        ).catch(() => {});
-
-      } catch (err) {
-        console.log('Erreur DM:', err.message);
-      }
-    }, DELAI_AVANT_DM);
-
-    const kickTimer = setTimeout(async () => {
-      try {
-        const fresh = await newState.guild.members.fetch(member.id).catch(() => null);
-        if (!fresh?.voice?.channel) return;
-        if (fresh.voice.selfVideo) return;
-
-        await fresh.voice.disconnect('Caméra obligatoire non allumée').catch(() => {});
-        console.log(`${fresh.user.tag} déconnecté : pas de caméra`);
-
-      } catch (err) {
-        console.log('Erreur kick:', err.message);
-      } finally {
-        timers.delete(key);
-      }
-    }, DELAI_AVANT_KICK);
-
-    timers.set(key, { dm: dmTimer, kick: kickTimer });
-  }
+  timers.set(key, { dm: dmTimer, kick: kickTimer });
 });
 
 client.login(process.env.TOKEN);
